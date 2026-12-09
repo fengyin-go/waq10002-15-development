@@ -8,7 +8,9 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "load:test": "node tests/load/run-load-test.mjs",
+    "ui:smoke": "node tests/load/ui-smoke.mjs"
   },
   "dependencies": {
     "vue": "^3.4.21",

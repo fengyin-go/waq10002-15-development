@@ -253,3 +253,16 @@ h2 {
 }
 .status-legend { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 10px; font-size: 12px; color: var(--muted); }
 .legend-item { background: #eef2f7; border-radius: 999px; padding: 2px 10px; }
+/* 批量交班面板 */
+.handover-panel { background: #fff; border: 1px solid var(--border); border-left: 4px solid var(--brand); border-radius: 10px; padding: 14px 16px; margin: 0 0 16px; }
+.handover-panel-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 10px; }
+.handover-hint { font-size: 12px; color: var(--muted); }
+.handover-panel-body { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.handover-panel-body select { font: inherit; border: 1px solid #9eafa4; border-radius: 6px; padding: 8px; min-width: 220px; }
+.handover-reject { margin: 10px 0 0; padding: 10px 12px 10px 28px; background: #fef3f2; border: 1px solid #fecdca; border-radius: 8px; color: #b42318; font-size: 12px; }
+.handover-reject li { margin: 2px 0; }
+.col-check { width: 44px; text-align: center; }
+.col-check input { width: 16px; height: 16px; cursor: pointer; }
+.col-check input:disabled { cursor: not-allowed; }
+.muted-text { color: var(--muted); font-size: 12px; }
+.handover-tags { font-size: 12px; color: #344e40; white-space: nowrap; }

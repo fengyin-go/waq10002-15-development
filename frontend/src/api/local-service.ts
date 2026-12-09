@@ -1,7 +1,26 @@
 import { MODULE_BY_KEY } from '@/data/modules'
 import { allRows, listRows, resetRows, saveRows } from '@/data/local-store'
+import {
+  listBatches,
+  nextBatchId,
+  nextItemId,
+  resetBatches,
+  saveBatches,
+} from '@/data/handover-store'
 import type { ActionResult, EntryRow, ModuleMeta, OverviewResult, PageResult } from '@/data/types'
 import { domainFor } from '@/domain'
+import {
+  contractorHandovers,
+  planBatchSubmit,
+  planConfirmTurnover,
+  planWithdrawTurnover,
+  turnoverItems,
+  type BatchSubmitOutcome,
+  type ConfirmationItemView,
+  type ConfirmTurnoverOutcome,
+  type HandoverBatch,
+  type HandoverItem,
+} from '@/domain/handover'
 
 // 会写进数据的「往回走」动作：命中就把这条记录标成异常态，看板上能一眼看出来。
 const NEGATIVE_ACTIONS = ['撤回', '撤销', '作废', '拒绝', '驳回', '停用', '忽略', '下线', '回滚']
@@ -49,6 +68,10 @@ export function createEntry(key: string, values: Record<string, string>): Action
 }
 
 export function runAction(key: string, id: number, action: string): ActionResult {
+  // 班组交接的确认/撤回要联动施工接续的互斥裁决，走专门链路。
+  if (key === 'turnover' && (action === '确认记录' || action === '撤回记录')) {
+    return action === '确认记录' ? confirmTurnover(id) : withdrawTurnover(id)
+  }
   const meta = moduleMeta(key)
   const target = domainFor(key).actionTarget(action)
   if (!target) {
@@ -81,7 +104,106 @@ export function runAction(key: string, id: number, action: string): ActionResult
 
 export function resetModule(key: string): PageResult {
   resetRows(key)
+  if (key === 'turnover' || key === 'contractor') {
+    resetBatches()
+  }
   return listEntries(key)
+}
+
+/**
+ * 承包商日志批量交班：值班员勾选若干条已确认、当班未做完的施工日志，
+ * 一次提交到指定的待确认交接单。撤回的日志不能提交。
+ */
+export function submitContractorHandover(
+  contractorIds: number[],
+  turnoverId: number,
+): BatchSubmitOutcome {
+  const contractorRows = listRows('contractor')
+  const turnoverRows = listRows('turnover')
+  const batches = listBatches()
+  const outcome = planBatchSubmit(
+    { contractorIds, turnoverId: Number(turnoverId) },
+    contractorRows,
+    turnoverRows,
+    batches,
+    nextItemId(batches),
+    nextBatchId(batches),
+    new Date().toISOString(),
+  )
+  if (outcome.ok && outcome.batch) {
+    saveBatches([...batches, outcome.batch])
+  }
+  return outcome
+}
+
+/** 接班员确认交接单：同一项施工的接续互斥，重复交接只生效一次。 */
+export function confirmTurnover(turnoverId: number): ConfirmTurnoverOutcome & ActionResult {
+  const turnoverRows = listRows('turnover')
+  const batches = listBatches()
+  // 纯函数会就地修改批次条目，先克隆避免失败路径污染内存态。
+  const working = JSON.parse(JSON.stringify(batches)) as HandoverBatch[]
+  const outcome = planConfirmTurnover(turnoverId, turnoverRows, working)
+  const index = turnoverRows.findIndex((row) => Number(row.id) === Number(turnoverId))
+  if (index < 0) {
+    return { ...outcome, ok: false, message: outcome.message }
+  }
+  if (outcome.taken.length === 0 && outcome.blocked.length > 0) {
+    // 全部争用：交接单维持待确认，施工没有实际交给接班人。
+    saveBatches(working)
+    return { ...outcome, ok: false }
+  }
+  if (!outcome.ok) {
+    return { ...outcome, ok: false }
+  }
+  saveBatches(working)
+  const updated: EntryRow = {
+    ...turnoverRows[index],
+    status: '已确认',
+    pending: false,
+    abnormal: false,
+  }
+  const next = [...turnoverRows]
+  next[index] = updated
+  saveRows('turnover', next)
+  return { ...outcome, ok: true }
+}
+
+/** 撤回已提出接续、尚未确认的交接单，释放其待接续占用。 */
+export function withdrawTurnover(turnoverId: number): ActionResult {
+  const turnoverRows = listRows('turnover')
+  const batches = listBatches()
+  const working = JSON.parse(JSON.stringify(batches)) as HandoverBatch[]
+  const outcome = planWithdrawTurnover(turnoverId, turnoverRows, working)
+  if (!outcome.ok) {
+    return { ok: false, message: outcome.message }
+  }
+  saveBatches(working)
+  const index = turnoverRows.findIndex((row) => Number(row.id) === Number(turnoverId))
+  const updated: EntryRow = {
+    ...turnoverRows[index],
+    status: '已撤回',
+    pending: false,
+    abnormal: true,
+  }
+  const next = [...turnoverRows]
+  next[index] = updated
+  saveRows('turnover', next)
+  return { ok: true, message: outcome.message }
+}
+
+/** 打开交接单核对：施工编号、接续状态、争用说明与实际接班人。 */
+export function getTurnoverHandoverItems(turnoverId: number): ConfirmationItemView[] {
+  return turnoverItems(turnoverId, listBatches())
+}
+
+/** 某条承包商日志的全部交班去向。 */
+export function getContractorHandovers(contractorId: number): HandoverItem[] {
+  return contractorHandovers(contractorId, listBatches())
+}
+
+/** 可作为批量交班目标的交接单：仅「待确认」的交接单接收施工。 */
+export function handoverTargetTurnovers(): EntryRow[] {
+  return listRows('turnover').filter((row) => row.status === '待确认')
 }
 
 function csvCell(value: unknown): string {
@@ -100,7 +222,7 @@ export function exportEntries(
   for (const row of filterRows(listRows(key), filters)) {
     lines.push([row.id, ...meta.fields.map((field) => row[field] ?? ''), row.status].map(csvCell).join(','))
   }
-  return { filename: `${meta.key}.csv`, content: `\uFEFF${lines.join('\n')}` }
+  return { filename: `${meta.key}.csv`, content: `﻿${lines.join('\n')}` }
 }
 
 export function downloadEntries(key: string, filters: Record<string, string> = {}): void {
